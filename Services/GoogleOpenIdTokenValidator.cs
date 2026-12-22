@@ -119,7 +119,7 @@ internal sealed class GoogleOpenIdTokenValidator(
         var result = await _tokenHandler.ValidateTokenAsync(trimmedToken, validationParameters).ConfigureAwait(false);
         if (!result.IsValid)
         {
-            return ClassifyTokenFailure(result.Exception, configManager);
+            return ClassifyTokenFailure(result.Exception, configManager, opts.MetadataAddress);
         }
         var jwt = result.SecurityToken as JsonWebToken;
         var identity = result.ClaimsIdentity;
@@ -199,9 +199,10 @@ internal sealed class GoogleOpenIdTokenValidator(
         }
     }
 
-    private static GoogleOpenIdValidationResult ClassifyTokenFailure(
+    private GoogleOpenIdValidationResult ClassifyTokenFailure(
         Exception? exception,
-        ConfigurationManager<OpenIdConnectConfiguration> configManager)
+        ConfigurationManager<OpenIdConnectConfiguration> configManager,
+        string metadataAddress)
     {
         switch (exception)
         {
@@ -225,6 +226,9 @@ internal sealed class GoogleOpenIdTokenValidator(
                     "Google OpenID token issuer is invalid.",
                     HttpStatusCode.Unauthorized);
             case SecurityTokenInvalidSignatureException:
+                logger.LogWarning(
+                    "[GoogleOpenId] Token signature verification failed; requesting OIDC JWKS refresh from '{Address}'",
+                    metadataAddress);
                 configManager.RequestRefresh();
                 return GoogleOpenIdValidationResult.Failure(
                     GoogleOpenIdFailureKind.InvalidSignature,

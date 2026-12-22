@@ -39,6 +39,7 @@ internal sealed class GoogleOpenIdAuthenticationHandler(
                 "Google OpenID authentication is disabled by configuration.",
                 HttpStatusCode.ServiceUnavailable);
             Context.Items[GoogleOpenIdConstants.ValidationResultItemKey] = disabled;
+            LogAuthFailure(disabled);
             return AuthenticateResult.Fail(disabled.FailureReason!);
         }
         if (!Request.Headers.TryGetValue(GoogleOpenIdConstants.AuthorizationHeader, out var authValues))
@@ -75,10 +76,17 @@ internal sealed class GoogleOpenIdAuthenticationHandler(
         Context.Items[GoogleOpenIdConstants.ValidationResultItemKey] = validation;
         if (!validation.IsSuccess || validation.Identity is null)
         {
+            LogAuthFailure(validation);
             return AuthenticateResult.Fail(validation.FailureReason ?? "Google OpenID token validation failed.");
         }
         var identity = validation.Identity;
         Context.Items[GoogleOpenIdConstants.IdentityItemKey] = identity;
+        Logger.LogDebug(
+            "[GoogleOpenId] Authenticated {Email} (Sub: {Subject}) on {Method} {Path}",
+            identity.Email,
+            identity.Subject,
+            Request.Method,
+            Request.Path.Value ?? "/");
         var claims = BuildClaims(identity);
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
         return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
@@ -136,7 +144,19 @@ internal sealed class GoogleOpenIdAuthenticationHandler(
     {
         var result = GoogleOpenIdValidationResult.Failure(kind, errorCode, reason, statusCode);
         Context.Items[GoogleOpenIdConstants.ValidationResultItemKey] = result;
+        LogAuthFailure(result);
         return AuthenticateResult.Fail(reason);
+    }
+
+    private void LogAuthFailure(GoogleOpenIdValidationResult result)
+    {
+        Logger.LogWarning(
+            "[GoogleOpenId] Authentication failed on {Method} {Path} from {RemoteIp}: {FailureKind} ({ErrorCode})",
+            Request.Method,
+            Request.Path.Value ?? "/",
+            Context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            result.FailureKind,
+            result.ErrorCode ?? BernarpErrorCodes.AuthInvalidToken);
     }
 
     private static List<Claim> BuildClaims(GoogleOpenIdIdentity identity)
